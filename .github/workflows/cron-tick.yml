@@ -48,16 +48,23 @@ jobs:
             exit 0
           fi
 
-          status=$(curl -sS -o response.json -w '%{http_code}' \
-            --max-time 90 --retry 2 --retry-delay 5 \
+          # -L sigue redirecciones (Vercel a veces responde 307). El secreto va también en
+          # ?key= porque curl no reenvía la cabecera Authorization si la redirección cambia
+          # de dominio. %{redirect_url} deja en el log a dónde intentó mandarnos.
+          out=$(curl -sS -o response.json -w '%{http_code} %{redirect_url}' \
+            --max-time 90 --retry 2 --retry-delay 5 -L \
             -H "Authorization: Bearer $CRON_SECRET" \
-            "$APP_URL/api/cron/tick")
+            "$APP_URL/api/cron/tick?key=$CRON_SECRET")
+
+          status="${out%% *}"
+          redirect="${out#* }"
 
           echo "HTTP $status"
+          [ -n "$redirect" ] && [ "$redirect" != "$out" ] && echo "Redirección pendiente: $redirect"
           cat response.json || true
           echo
 
           if [ "$status" != "200" ]; then
-            echo "::error::El endpoint respondió $status"
+            echo "::error::El endpoint respondió $status ${redirect}"
             exit 1
           fi
