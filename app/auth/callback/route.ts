@@ -18,5 +18,9 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.redirect(`${origin}/onboarding${invite ? `?invite=${encodeURIComponent(invite)}` : ""}`);
+  const campaign = searchParams.get("campana");
+  const next = new URLSearchParams();
+  if (invite) next.set("invite", invite);
+  if (campaign) next.set("campana", campaign);
+  return NextResponse.redirect(`${origin}/onboarding${next.toString() ? `?${next.toString()}` : ""}`);
 }

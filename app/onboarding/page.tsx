@@ -35,6 +35,9 @@ const EQUIPMENT_EMOJI: Record<string, string> = {
 // quien ya usa la app, y renombrarlas le borraría lo que tenga guardado.
 const PENDING_INVITE_KEY = "fittrack_pending_invite";
 const PENDING_ONBOARDING_KEY = "fittrack_pending_onboarding";
+// Código de campaña (?campana=…, p. ej. el QR de las guías en PDF). Se guarda para no
+// perderlo si la persona confirma el correo en otra pestaña.
+const PENDING_CAMPAIGN_KEY = "fitra_pending_campaign";
 const STEP_COUNT = 14;
 const FACT_1 ="Las personas que entrenan siguiendo un plan estructurado tienen 2 a 3 veces más probabilidades de mantener el hábito después de 6 meses, comparado con quienes entrenan sin rutina.";
 const FACT_2 = "Ponerte una meta concreta (no \"quiero mejorar\", sino un número y una fecha) multiplica por casi 10 tus probabilidades de lograrla.";
@@ -46,6 +49,7 @@ type ClientAnswers = {
   injuries: string; medicalNotes: string; sports: string[]; otherSportText: string;
   sportDetails: Record<string, SportDetail>; dietaryRestrictions: string; kitchenEquipment: string[];
   effectiveInvite: string | null;
+  effectiveCampaign?: string | null;
 };
 
 function buildAiContext({
@@ -97,8 +101,10 @@ function OnboardingForm() {
   const getSupabase = () => (supabaseRef.current ??= createClient());
   const searchParams = useSearchParams();
   const urlInvite = searchParams.get("invite");
+  const urlCampaign = searchParams.get("campana");
 
   const [effectiveInvite, setEffectiveInvite] = useState<string | null>(urlInvite);
+  const [effectiveCampaign, setEffectiveCampaign] = useState<string | null>(urlCampaign);
   const [authChecked, setAuthChecked] = useState(false);
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -156,7 +162,7 @@ function OnboardingForm() {
   async function saveClientData(overrides?: ClientAnswers): Promise<boolean> {
     const d: ClientAnswers = overrides ?? {
       displayName, goal, secondaryGoals, level, daysAvailable, weightKg, heightCm, age, sex, commitment, cycle,
-      injuries, medicalNotes, sports, otherSportText, sportDetails, dietaryRestrictions, kitchenEquipment, effectiveInvite,
+      injuries, medicalNotes, sports, otherSportText, sportDetails, dietaryRestrictions, kitchenEquipment, effectiveInvite, effectiveCampaign,
     };
     setSaving(true);
     const { data: auth } = await getSupabase().auth.getUser();
@@ -245,6 +251,19 @@ function OnboardingForm() {
       );
     }
 
+    // Campaña: la función de Postgres (SECURITY DEFINER) lo deja como cliente del
+    // entrenador de la campaña y le copia la rutina plantilla. Si el código no sirve
+    // (inactivo, agotado, mal escrito) devuelve null y el registro sigue normal.
+    const campaign = d.effectiveCampaign ?? (typeof window !== "undefined" ? localStorage.getItem(PENDING_CAMPAIGN_KEY) : null);
+    if (campaign) {
+      try {
+        await getSupabase().rpc("redeem_campaign", { p_code: campaign });
+      } catch {
+        // nunca bloquea el registro
+      }
+      localStorage.removeItem(PENDING_CAMPAIGN_KEY);
+    }
+
     setSaving(false);
     return true;
   }
@@ -258,6 +277,11 @@ function OnboardingForm() {
       let invite = urlInvite;
       if (!invite) invite = localStorage.getItem(PENDING_INVITE_KEY);
       if (invite) setEffectiveInvite(invite);
+
+      let campaign = urlCampaign;
+      if (campaign) localStorage.setItem(PENDING_CAMPAIGN_KEY, campaign);
+      else campaign = localStorage.getItem(PENDING_CAMPAIGN_KEY);
+      if (campaign) setEffectiveCampaign(campaign);
 
       const { data: auth } = await getSupabase().auth.getUser();
       if (auth.user) {
@@ -291,9 +315,10 @@ function OnboardingForm() {
     if (password !== confirmPassword) { setSignupError("Las contraseñas no coinciden."); return; }
 
     setCreating(true);
-    const redirectTo = effectiveInvite
-      ? `${window.location.origin}/auth/callback?invite=${encodeURIComponent(effectiveInvite)}`
-      : `${window.location.origin}/auth/callback`;
+    const callbackParams = new URLSearchParams();
+    if (effectiveInvite) callbackParams.set("invite", effectiveInvite);
+    if (effectiveCampaign) callbackParams.set("campana", effectiveCampaign);
+    const redirectTo = `${window.location.origin}/auth/callback${callbackParams.toString() ? `?${callbackParams.toString()}` : ""}`;
     const { data, error: signUpError } = await getSupabase().auth.signUp({
       email, password, options: { emailRedirectTo: redirectTo },
     });
@@ -321,7 +346,7 @@ function OnboardingForm() {
     }
 
     localStorage.setItem(PENDING_ONBOARDING_KEY, JSON.stringify({
-      answers: { displayName, goal, secondaryGoals, level, daysAvailable, weightKg, heightCm, age, sex, commitment, cycle, injuries, medicalNotes, sports, otherSportText, sportDetails, dietaryRestrictions, kitchenEquipment, effectiveInvite },
+      answers: { displayName, goal, secondaryGoals, level, daysAvailable, weightKg, heightCm, age, sex, commitment, cycle, injuries, medicalNotes, sports, otherSportText, sportDetails, dietaryRestrictions, kitchenEquipment, effectiveInvite, effectiveCampaign },
     }));
     setAwaitingConfirmation(true);
     setCreating(false);
